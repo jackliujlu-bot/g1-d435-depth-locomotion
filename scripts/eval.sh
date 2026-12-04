@@ -5,9 +5,8 @@
 #   评老师: ./scripts/eval.sh <teacher.pt> 0 --teacher
 set -e
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
-cd "$LAB"
 CK=$(realpath "$1"); SO=${2:-0}; shift; shift || true
 NAME=$(basename "$CK" .pt)
 mkdir -p "$REPO/runs"
-HOLD_KI=${HOLD_KI:-1} ACC_LIM=${ACC_LIM:-2.0} python scripts/depth/eval_v8_suite.py --student "$CK" --seed_offset $SO \
+HOLD_KI=${HOLD_KI:-1} ACC_LIM=${ACC_LIM:-2.0} python "$DEPTH_SCRIPTS"/eval_v8_suite.py --student "$CK" --seed_offset $SO \
   --out "$REPO/runs/accept_${NAME}_s${SO}.json" --jobs ${JOBS:-20} "$@" | tee "$REPO/runs/accept_${NAME}_s${SO}.log"

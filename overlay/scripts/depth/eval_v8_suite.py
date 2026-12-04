@@ -64,7 +64,7 @@ def run(job, seed):
             cmd.append(f"--{k}")
         else:
             cmd += [f"--{k}", str(v)]
-    env = dict(os.environ, MUJOCO_GL="egl", OMP_NUM_THREADS="2", MKL_NUM_THREADS="2")
+    env = dict(os.environ, MUJOCO_GL=os.environ.get("MUJOCO_GL", "egl"), OMP_NUM_THREADS="2", MKL_NUM_THREADS="2")
     out = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=7200)
     rows = [json.loads(l[5:]) for l in out.stdout.splitlines() if l.startswith("EVAL ")]
     if not rows:

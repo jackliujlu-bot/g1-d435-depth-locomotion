@@ -2,6 +2,7 @@
 export REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 export LAB=$REPO/unitree_rl_lab
 export UNITREE_ROS_DIR=$REPO/third_party/unitree_ros
+export DEPTH_SCRIPTS=$REPO/overlay/scripts/depth   # MuJoCo 验收/视频/导出 (不需要 Isaac)
 export PYTHONPATH=$LAB/source/unitree_rl_lab:$PYTHONPATH
 export OMNI_KIT_ACCEPT_EULA=YES
 # URDF→USD 缓存和临时文件放在仓库目录 (根分区小的机器上很有用)

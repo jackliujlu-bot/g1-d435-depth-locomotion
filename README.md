@@ -3,13 +3,16 @@
 Unitree G1（29 自由度）用头部 Intel RealSense D435i 的**深度图直接**输出关节动作：不建图、不用里程计、不用雷达。
 训练路线是 **老师（特权高度图，PPO）→ 学生（深度图，DAgger 蒸馏）→ 权重平均**，在 MuJoCo 里做跨引擎验收，再用 C++ 部署到机器人 PC2。
 
+![sB 在 MuJoCo 里走真机尺寸楼梯 (20 cm / 28 cm / 3 级, 0.5 m/s)](docs/media/sB_stairs.gif)
+
 本仓库包含复现所需的全部代码、每一步的命令、最终模型和训练过程记录（[docs/TRAINING_LOG.md](docs/TRAINING_LOG.md)）。
 
 | 内容 | 位置 |
 |---|---|
 | Isaac Lab 任务、奖励、地形（对官方 unitree_rl_lab 的改动） | [overlay/](overlay/) |
 | 一键脚本：环境、老师训练链、学生蒸馏、验收、导出 | [scripts/](scripts/) |
-| 最终模型和中间存档 | [checkpoints/](checkpoints/) |
+| 最终模型 | [checkpoints/](checkpoints/)；全部中间存档（老师 17 个阶段终点、学生 DAgger 存档、soup7 ONNX）在 [Release checkpoints-v1](https://github.com/jackliujlu-bot/g1-d435-depth-locomotion/releases/tag/checkpoints-v1)，用 `scripts/download_checkpoints.sh` 下载 |
+| 最终验收的原始日志（3 组种子） | [docs/eval_logs/](docs/eval_logs/) |
 | 真机 C++ 控制器（ONNX Runtime + librealsense + unitree_sdk2） | [deploy/](deploy/)，说明见 [deploy/DEPLOYMENT.md](deploy/DEPLOYMENT.md) |
 | 训练过程、每一轮改了什么、为什么、结果 | [docs/TRAINING_LOG.md](docs/TRAINING_LOG.md) |
 
@@ -25,6 +28,21 @@ Unitree G1（29 自由度）用头部 Intel RealSense D435i 的**深度图直接
 学生没过的项每次都不一样，基本是 6 次里摔 1 次的偶发失败（背 5 kg 上楼、上楼途中转弯）。另外"下楼段急停 2–3 s 后脚速 ≤0.05"这一项老师和学生都还没稳定通过：下楼刚起步时急停，机器人会多走一两步才站住。
 
 ## 傻瓜式复现
+
+### 最快：不装 Isaac，只用 MuJoCo 跑现成权重（任意 Linux，CPU 也行）
+```bash
+git clone https://github.com/jackliujlu-bot/g1-d435-depth-locomotion.git
+cd g1-d435-depth-locomotion
+python3 -m venv .venv && source .venv/bin/activate
+./scripts/setup_mujoco.sh                                   # 拉 unitree_ros (G1 的 MuJoCo 模型), pip 装 requirements-mujoco.txt
+source scripts/env.sh
+./scripts/sim2sim_video.sh checkpoints/student_sB.pt 0.5    # → runs/sim2sim_stairs.mp4
+./scripts/export.sh checkpoints/student_sB.pt               # → runs/export_sB/policy.onnx
+./scripts/eval.sh checkpoints/student_sB.pt 0 --quick       # 22 项验收 (默认 20 进程并行, 机器小就 JOBS=4)
+```
+没有 GPU / EGL 的机器：在命令前加 `MUJOCO_GL=osmesa`（需要 `apt install libosmesa6`）。
+
+下面是完整流程（训练需要 Isaac Lab）。
 
 ### 0. 需要什么
 - Linux + NVIDIA GPU。原实验：老师 2 张 48 GB 卡，每卡 4096 个环境；学生 1 张卡，2048 个环境。显存小就把环境数调小。
@@ -63,8 +81,12 @@ GPU=0 ./scripts/train_student.sh
 GPUS=0,1 ./scripts/train_teacher.sh          # 从 v2 一路训到 v8u, 最后平均成 runs/teacher_soupU2.pt
 GPUS=0,1 ./scripts/train_teacher.sh v8       # 或者从中间某个阶段开始 (需要上一阶段的存档)
 ```
-跳过前面的阶段：仓库带了 v3 阶段的终点 `checkpoints/teacher_v3_model_7999.pt`。把它放到
-`unitree_rl_lab/logs/rsl_rl/g1_depth_teacher/2000-01-01_00-00-00_teacher_v3/model_7999.pt`，再从 `v8` 开始训。
+从任意阶段开始：先下载全部阶段终点存档，脚本会自动摆到续训目录里：
+```bash
+./scripts/download_checkpoints.sh            # 约 190 MB
+GPUS=0,1 ./scripts/train_teacher.sh v8u      # 例: 只重跑最后的精修阶段 (约 2 小时)
+```
+各阶段存档：`teacher_<阶段>_model_<轮数>.pt`，v2 4000、v3 7999、v8 8500 … v8s 17250、v8u 18000/18250，和 `train_teacher.sh` 里每一行一一对应。
 每个阶段开了哪些开关、为什么开，见 [docs/TRAINING_LOG.md](docs/TRAINING_LOG.md)。
 
 > 训练开关都是**环境变量**（`G1_V8=1`、`G1_SS_P=0.6` 等），不在命令行参数里。脚本已经按原实验写好了，自己改的话注意别漏。

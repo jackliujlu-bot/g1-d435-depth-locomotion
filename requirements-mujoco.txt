@@ -1,0 +1,9 @@
+# 只跑 MuJoCo 验收 / 看视频 / 导出 ONNX 需要的包 (不需要 Isaac Sim / Isaac Lab)
+torch>=2.0
+numpy
+mujoco>=3.2
+pyyaml
+imageio
+imageio-ffmpeg
+onnx
+onnxruntime
