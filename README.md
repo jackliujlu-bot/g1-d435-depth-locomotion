@@ -1,0 +1,86 @@
+# G1 29dof · D435 深度端到端行走（上下楼梯 / 家居场景 / 急停转向）
+
+Unitree G1（29 自由度）用头部 Intel RealSense D435i 的**深度图直接**输出关节动作：不建图、不用里程计、不用雷达。
+训练路线是 **老师（特权高度图，PPO）→ 学生（深度图，DAgger 蒸馏）→ 权重平均**，在 MuJoCo 里做跨引擎验收，再用 C++ 部署到机器人 PC2。
+
+本仓库包含复现所需的全部代码、每一步的命令、最终模型和训练过程记录（[docs/TRAINING_LOG.md](docs/TRAINING_LOG.md)）。
+
+| 内容 | 位置 |
+|---|---|
+| Isaac Lab 任务、奖励、地形（对官方 unitree_rl_lab 的改动） | [overlay/](overlay/) |
+| 一键脚本：环境、老师训练链、学生蒸馏、验收、导出 | [scripts/](scripts/) |
+| 最终模型和中间存档 | [checkpoints/](checkpoints/) |
+| 真机 C++ 控制器（ONNX Runtime + librealsense + unitree_sdk2） | [deploy/](deploy/)，说明见 [deploy/DEPLOYMENT.md](deploy/DEPLOYMENT.md) |
+| 训练过程、每一轮改了什么、为什么、结果 | [docs/TRAINING_LOG.md](docs/TRAINING_LOG.md) |
+
+## 最终结果（MuJoCo 验收，3 组随机种子）
+
+验收共 22 项，对应 7 条需求：直走不偏、零指令静止站立、指令跟踪、家居场景、抗踏空/推/背 5 kg、楼梯上急停和突然转弯、各种尺寸楼梯。
+
+| 模型 | 每组得分 | 全部试次失败率 |
+|---|---|---|
+| 老师 soupU2（看真值高度图） | 21 / 22 / 21 | 2.8%（504 次） |
+| **学生 sB（只看深度图，部署用）** | 20 / 21 / 18 | **2.4%**（504 次） |
+
+学生没过的项每次都不一样，基本是 6 次里摔 1 次的偶发失败（背 5 kg 上楼、上楼途中转弯）。另外"下楼段急停 2–3 s 后脚速 ≤0.05"这一项老师和学生都还没稳定通过：下楼刚起步时急停，机器人会多走一两步才站住。
+
+## 傻瓜式复现
+
+### 0. 需要什么
+- Linux + NVIDIA GPU。原实验：老师 2 张 48 GB 卡，每卡 4096 个环境；学生 1 张卡，2048 个环境。显存小就把环境数调小。
+- [Isaac Sim 5.1 + Isaac Lab 2.3](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/index.html)，rsl-rl 3.0.1（Isaac Lab 自带）。
+- 只想跑 MuJoCo 验收或导出 ONNX 的话，不需要训练用的 GPU。
+
+### 1. 准备代码（一次）
+```bash
+git clone https://github.com/jackliujlu-bot/g1-d435-depth-locomotion.git
+cd g1-d435-depth-locomotion
+source <你的 Isaac Lab python 环境>/bin/activate
+./scripts/setup.sh          # 拉官方 unitree_rl_lab@4960b84 和 unitree_ros, 覆盖本仓库改动, 装 mujoco/onnx
+source scripts/env.sh       # 以后每次新开终端都要先执行这句
+```
+
+### 2. 先看现成模型（几分钟）
+```bash
+./scripts/sim2sim_video.sh checkpoints/student_sB.pt 0.5    # MuJoCo 真机楼梯 (20cm/28cm/3级) 录视频 → runs/sim2sim_stairs.mp4
+./scripts/eval.sh checkpoints/student_sB.pt 0 --quick       # 快速 22 项验收 (约 20 分钟, 20 进程并行)
+./scripts/eval.sh checkpoints/student_sB.pt 0               # 完整验收 (约 1 小时); 换种子用 100 / 200
+./scripts/eval.sh checkpoints/teacher_soupU2.pt 0 --teacher # 验收老师
+```
+
+### 3. 训练学生（单卡，约 4 小时）
+直接用仓库里的老师 `checkpoints/teacher_soupU2.pt`：
+```bash
+GPU=0 ./scripts/train_student.sh
+#  → unitree_rl_lab/logs/distill/*_dagger_u2/student_*.pt, 每 250 轮存一次
+#  → 结束后自动把 2000/2250/2500 三个存档平均成 runs/student_sB.pt
+./scripts/eval.sh runs/student_sB.pt 0
+```
+单个存档之间成绩波动很大（快速验收 15–21/22 来回跳），**一定要用几个相邻存档平均**，再用完整验收、3 组种子挑。
+
+### 4. 从零训练老师（2 卡，约 2–3 天）
+```bash
+GPUS=0,1 ./scripts/train_teacher.sh          # 从 v2 一路训到 v8u, 最后平均成 runs/teacher_soupU2.pt
+GPUS=0,1 ./scripts/train_teacher.sh v8       # 或者从中间某个阶段开始 (需要上一阶段的存档)
+```
+跳过前面的阶段：仓库带了 v3 阶段的终点 `checkpoints/teacher_v3_model_7999.pt`。把它放到
+`unitree_rl_lab/logs/rsl_rl/g1_depth_teacher/2000-01-01_00-00-00_teacher_v3/model_7999.pt`，再从 `v8` 开始训。
+每个阶段开了哪些开关、为什么开，见 [docs/TRAINING_LOG.md](docs/TRAINING_LOG.md)。
+
+> 训练开关都是**环境变量**（`G1_V8=1`、`G1_SS_P=0.6` 等），不在命令行参数里。脚本已经按原实验写好了，自己改的话注意别漏。
+
+### 5. 导出和部署
+```bash
+./scripts/export.sh checkpoints/student_sB.pt     # → runs/export_sB/policy.onnx (SHA256 d38e7c52…b0b2, 应与 deploy/policy_sB.onnx 相同)
+```
+真机部署（编译、离线回放测试、只读预检、遥控器操作、安全注意事项）见 [deploy/DEPLOYMENT.md](deploy/DEPLOYMENT.md)。
+**sB 还没有在真机上闭环跑过**，上机务必先挂吊架、从 0.5 m/s 开始。
+
+## 关键设计（细节见 TRAINING_LOG）
+- **老师**：本体感觉 ×5 帧 + 步态相位 + 187 点特权高度扫描，PPO。地形课程含上下楼梯（3–25 cm）、窄楼梯（宽 0.6–2 m、1–5 级、平台 0.3–1.5 m）、方块、碎石、斜坡、软垫、家居障碍（门槛/地垫/线缆/单级台阶/小坡）。
+- **学生**：深度图 36×64（水平 FOV 87°，25 Hz，带真机噪声模型和手臂自遮挡）+ 本体感觉 → CNN + GRU(256) → 29 维动作；另有一个辅助头重建脚下和前方的高度图，部署时用它按地形起伏自动限速（平地 1.5 m/s，台阶 0.6 m/s）。
+- **部署端指令处理（训练、验收、真机三处一致）**：摇杆线速度斜率 2.0 m/s²，松杆减速到 |v|<0.1 直接归零；不给转向时开航向保持，用 PI 控制（Kp 2.0、Ki 1.0）。积分项是必须的：学生本身有转向偏置，只用 P 控制时 1 m/s 直走 14 s 会横向偏 0.48 m，加积分后 0.04 m。
+- **权重平均（soup）**：老师和学生的最终版都是相邻几个存档的权重平均，比任何单个存档都稳。
+
+## 致谢
+基于 [unitreerobotics/unitree_rl_lab](https://github.com/unitreerobotics/unitree_rl_lab)、[Isaac Lab](https://github.com/isaac-sim/IsaacLab)、[rsl_rl](https://github.com/leggedrobotics/rsl_rl)、[MuJoCo](https://github.com/google-deepmind/mujoco)。机器人模型来自 [unitree_ros](https://github.com/unitreerobotics/unitree_ros)。

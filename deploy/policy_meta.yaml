@@ -1,0 +1,175 @@
+source_checkpoint: checkpoints/student_sB.pt
+policy_hz: 50
+hidden_size: 256
+hidden_reset: 回合开始/从其他状态切入时把 h 置零
+obs_layout:
+- - base_ang_vel
+  - 3
+  - IMU 角速度 (机体系) × 0.2
+- - projected_gravity
+  - 3
+  - 重力在机体系的投影 (单位向量)
+- - velocity_commands
+  - 3
+  - '[vx, vy, wz]; vx 需经过地形限速 (见 governor)'
+- - joint_pos_rel
+  - 29
+  - q - default_joint_pos (Isaac 关节顺序)
+- - joint_vel_rel
+  - 29
+  - dq × 0.05 (Isaac 关节顺序)
+- - last_action
+  - 29
+  - 上一步网络输出 (未缩放)
+- - gait_phase
+  - 2
+  - sin/cos(2π·(t mod 0.8)/0.8), t 为进入该状态后的时间
+- - depth
+  - 2304
+  - D435 深度 36x64, 行优先, 预处理见 depth
+prop_dim: 98
+depth:
+  height: 36
+  width: 64
+  hfov_deg: 87.0
+  update_hz: 25
+  near: 0.3
+  far: 3.0
+  preprocess: 无效(0/nan/inf)或 <near → far; clip 到 [near, far]; (d-near)/(far-near)-0.5
+  camera_extrinsic_torso_link:
+    xyz:
+    - 0.0576235
+    - 0.01753
+    - 0.42987
+    pitch_rad: 0.8307767239493009
+  image_type: distance_to_image_plane (z 深度, 米)
+action:
+  scale: 0.25
+  target: q_target = default_joint_pos + 0.25 * action (Isaac 顺序)
+governor:
+  source: scan_pred (学生重建的高度图, ONNX 输出)
+  rough: max(scan_pred) - min(scan_pred)
+  rule: rough<=0.12 → cap 1.5 m/s; rough>=0.30 → cap 0.6 m/s; 中间线性; 只限制前进 vx>0
+scan_dim: 278
+joint_ids_map:
+- 0
+- 6
+- 12
+- 1
+- 7
+- 13
+- 2
+- 8
+- 14
+- 3
+- 9
+- 15
+- 22
+- 4
+- 10
+- 16
+- 23
+- 5
+- 11
+- 17
+- 24
+- 18
+- 25
+- 19
+- 26
+- 20
+- 27
+- 21
+- 28
+default_joint_pos_isaac_order:
+- -0.1
+- -0.1
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.3
+- 0.3
+- 0.3
+- 0.3
+- -0.2
+- -0.2
+- 0.25
+- -0.25
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.97
+- 0.97
+- 0.15
+- -0.15
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+stiffness_sdk_order:
+- 100.0
+- 100.0
+- 100.0
+- 150.0
+- 40.0
+- 40.0
+- 100.0
+- 100.0
+- 100.0
+- 150.0
+- 40.0
+- 40.0
+- 200.0
+- 40.0
+- 40.0
+- 40.0
+- 40.0
+- 40.0
+- 40.0
+- 40.0
+- 40.0
+- 40.0
+- 40.0
+- 40.0
+- 40.0
+- 40.0
+- 40.0
+- 40.0
+- 40.0
+damping_sdk_order:
+- 2.0
+- 2.0
+- 2.0
+- 4.0
+- 2.0
+- 2.0
+- 2.0
+- 2.0
+- 2.0
+- 4.0
+- 2.0
+- 2.0
+- 5.0
+- 5.0
+- 5.0
+- 1.0
+- 1.0
+- 1.0
+- 1.0
+- 1.0
+- 1.0
+- 1.0
+- 1.0
+- 1.0
+- 1.0
+- 1.0
+- 1.0
+- 1.0
+- 1.0
+note: stiffness/damping 是 SDK(电机)顺序; default_joint_pos 是 Isaac 顺序; joint_ids_map[i]
+  = Isaac 第 i 个关节对应的 SDK 电机号
