@@ -67,6 +67,8 @@ torch.onnx.export(
     exp, (obs, h), onnx_path,
     input_names=["obs", "h_in"], output_names=["action", "h_out", "scan_pred"],
     opset_version=17,
+    # torch>=2.9 默认改用 dynamo 导出器 (要 onnxscript, 图也不同); 固定用和原实验 (torch 2.7) 相同的老导出器
+    **({"dynamo": False} if tuple(int(x) for x in torch.__version__.split(".")[:2]) >= (2, 5) else {}),
 )
 print(f"[export] wrote {onnx_path}")
 

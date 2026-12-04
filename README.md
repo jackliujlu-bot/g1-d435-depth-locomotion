@@ -40,6 +40,8 @@ source scripts/env.sh
 ./scripts/export.sh checkpoints/student_sB.pt               # → runs/export_sB/policy.onnx
 ./scripts/eval.sh checkpoints/student_sB.pt 0 --quick       # 22 项验收 (默认 20 进程并行, 机器小就 JOBS=4)
 ```
+`python3 -m venv` 报 ensurepip 不可用时：`apt install python3-venv`，或改用 `pip install --user virtualenv && virtualenv .venv`。只有 CPU 的机器先装 CPU 版 torch 省下载：`pip install torch --index-url https://download.pytorch.org/whl/cpu`。
+快速验收每项只跑 3 次，摔 1 次就不过，所以 sB 在不同机器 / 种子上一般是 18–21/22（例：一台全新笔记本、CPU 版 torch 从 GitHub 克隆后跑出 19/22，耗时约 25 分钟）；比较模型要用完整验收 + 3 组种子。
 没有 GPU / EGL 的机器：在命令前加 `MUJOCO_GL=osmesa`（需要 `apt install libosmesa6`）。
 
 下面是完整流程（训练需要 Isaac Lab）。
@@ -93,8 +95,10 @@ GPUS=0,1 ./scripts/train_teacher.sh v8u      # 例: 只重跑最后的精修阶�
 
 ### 5. 导出和部署
 ```bash
-./scripts/export.sh checkpoints/student_sB.pt     # → runs/export_sB/policy.onnx (SHA256 d38e7c52…b0b2, 应与 deploy/policy_sB.onnx 相同)
+./scripts/export.sh checkpoints/student_sB.pt     # → runs/export_sB/policy.onnx, 脚本会自检 ONNX 与 PyTorch 输出误差 (~1e-6)
 ```
+用 torch 2.7（原实验版本）导出与 `deploy/policy_sB.onnx` 逐字节相同（SHA256 d38e7c52…b0b2）；其他 torch 版本导出的文件字节不同，但数值一致。
+
 真机部署（编译、离线回放测试、只读预检、遥控器操作、安全注意事项）见 [deploy/DEPLOYMENT.md](deploy/DEPLOYMENT.md)。
 **sB 还没有在真机上闭环跑过**，上机务必先挂吊架、从 0.5 m/s 开始。
 
