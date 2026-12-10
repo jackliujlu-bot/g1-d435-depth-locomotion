@@ -54,6 +54,12 @@ p.add_argument("--trials", type=int, default=3)
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--video", default=None)
 p.add_argument("--tag", default="")
+p.add_argument("--cam_fault", default=os.environ.get("CAM_FAULT", ""),
+               help="相机故障注入: bag=全遮挡(全部无效像素, 同真机套袋子), occluder=近处物体(人)周期性扫过视野")
+p.add_argument("--fault_t0", type=float, default=3.0, help="故障开始时间 s")
+p.add_argument("--fault_dur", type=float, default=8.0, help="bag 持续时间 s")
+p.add_argument("--blind_input", default=os.environ.get("BLIND_INPUT", "raw"),
+               help="bag 时喂给策略的图: raw=全无效图经预处理 (=全部 3m), hold=沿用最后一帧好图")
 p.add_argument("--teacher", action="store_true", help="--student 给的是老师 rsl-rl 存档 (用 MuJoCo 射线算特权高度图)")
 args = p.parse_args()
 
@@ -271,6 +277,10 @@ TRACK_SEGS = [(0.5, 0, 0), (1.0, 0, 0), (0.3, 0, 0), (-0.3, 0, 0), (0, 0.3, 0), 
               (0, 0, 0.5), (0, 0, -0.5), (0.5, 0, 0.5), (0, 0, 1.0), (0.8, 0.2, 0)]
 
 
+ARM_QADR = [model.jnt_qposadr[j] for j in range(model.njnt)
+            if any(k in (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j) or "") for k in ("shoulder", "elbow", "wrist"))]
+
+
 def run_trial(trial):
     mujoco.mj_resetData(model, data)
     x0 = 0.0 if SC != "drop" else 0.5
@@ -287,7 +297,7 @@ def run_trial(trial):
     hist = None
     last_a = np.zeros(29)
     dobs = np.zeros(DEPTH_H * DEPTH_W)
-    secs = {"straight": 14, "stand": 12, "track": 5 * len(TRACK_SEGS), "push": 13, "drop": 18, "household": 40}.get(SC, 30)
+    secs = {"straight": 14 if not args.cam_fault else 16, "stand": 12 if not args.cam_fault else 14, "track": 5 * len(TRACK_SEGS), "push": 13, "drop": 18, "household": 40}.get(SC, 30)
     steps = int(secs / DT)
     res = {"scenario": SC, "trial": trial, "fell": False, "success": False}
     log = {"yaw": [], "y": [], "x": [], "vb": [], "wz": [], "cmd": [], "foot_v": [], "foot_z": [], "t": [], "pel": []}
@@ -351,7 +361,19 @@ def run_trial(trial):
             d = rend.render().astype(np.float64)
             if args.d435:
                 d = d435_artifacts(d)
-            dobs = preprocess(d).reshape(-1)
+            if args.cam_fault == "occluder" and t >= args.fault_t0 and (t - args.fault_t0) % 3.0 < 1.0:
+                # 一个人 (0.6-1.5m 远, 宽约 1/4 视野) 1s 内从左到右扫过
+                ph_ = ((t - args.fault_t0) % 3.0) / 1.0
+                cx_ = int(ph_ * (DEPTH_W + 16)) - 8
+                dist_ = 0.6 + 0.9 * ((int((t - args.fault_t0) // 3.0) * 7919 + trial * 31) % 100) / 100.0
+                d[:, max(0, cx_ - 8):max(0, min(DEPTH_W, cx_ + 8))] = dist_
+            bag_on = args.cam_fault == "bag" and args.fault_t0 <= t < args.fault_t0 + args.fault_dur
+            if bag_on and args.blind_input == "hold":
+                pass  # 沿用上一帧 dobs
+            elif bag_on:
+                dobs = preprocess(np.zeros_like(d)).reshape(-1)
+            else:
+                dobs = preprocess(d).reshape(-1)
         qj = data.qpos[aq][J2M]
         dqj = data.qvel[ad][J2M]
         ph = (t % GAIT_PERIOD) / GAIT_PERIOD
@@ -412,6 +434,7 @@ def run_trial(trial):
         log["t"].append(t); log["x"].append(data.qpos[0]); log["y"].append(data.qpos[1])
         log["yaw"].append(yaw_of(data.qpos[3:7])); log["vb"].append(vb[:2].copy()); log["wz"].append(data.qvel[5])
         log["cmd"].append((vxc, vy, wz)); log["foot_v"].append(fv); log["foot_z"].append(feet[:, 2].copy())
+        log.setdefault("arm_q", []).append(data.qpos[ARM_QADR].copy())
         log["pel"].append(data.qpos[0:2].copy()); log.setdefault("fxyz", []).append(feet.copy()); log.setdefault("tilt", []).append(math.degrees(math.acos(max(-1.0, min(1.0, -gb[2])))))
         if vr is not None and k % 2 == 0 and trial == 0:
             vr.update_scene(data, camera="track", scene_option=vopt)
@@ -462,6 +485,9 @@ def run_trial(trial):
             lifts += int(np.sum(up[1:] & ~up[:-1]))
         res["foot_lifts"] = lifts
         res["base_drift_m"] = round(float(np.linalg.norm(pel[-1] - pel[0])), 3)
+        aq_ = np.array(log["arm_q"])[m]
+        res["arm_std_deg"] = round(float(np.degrees(aq_.std(0)).mean()), 3)  # 手臂关节角标准差 (平均), 越小越"不动"
+        res["arm_range_deg"] = round(float(np.degrees(np.ptp(aq_, axis=0)).max()), 2)
     if SC == "track" and not res["fell"]:
         res["success"] = True
         segs = []

@@ -1,9 +1,9 @@
-unitree_rl_lab/
-third_party/
-tmp/
-usd_cache/
-runs/
-logs/
+/unitree_rl_lab/
+/third_party/
+/tmp/
+/usd_cache/
+/runs/
+/logs/
 __pycache__/
 *.pyc
 deploy/build/
