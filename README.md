@@ -13,6 +13,7 @@ Unitree G1（29 自由度）用头部 Intel RealSense D435i 的**深度图直接
 | 一键脚本：环境、老师训练链、学生蒸馏、验收、导出 | [scripts/](scripts/) |
 | 最终模型 | [checkpoints/](checkpoints/)；全部中间存档（老师 17 个阶段终点、学生 DAgger 存档、soup7 ONNX）在 [Release checkpoints-v1](https://github.com/jackliujlu-bot/g1-d435-depth-locomotion/releases/tag/checkpoints-v1)，用 `scripts/download_checkpoints.sh` 下载 |
 | 最终验收的原始日志（3 组种子） | [docs/eval_logs/](docs/eval_logs/) |
+| 训练过程原始数据：全部 47 个老师 run、学生蒸馏 / RL 微调 run 的 TensorBoard 曲线和参数，118 次验收结果，训练终端输出 | [Release 里的 training_logs.tar.gz](https://github.com/jackliujlu-bot/g1-d435-depth-locomotion/releases/tag/checkpoints-v1)（58 MB）；验收历史一览表见 [docs/EVAL_HISTORY.md](docs/EVAL_HISTORY.md) |
 | 真机 C++ 控制器（ONNX Runtime + librealsense + unitree_sdk2） | [deploy/](deploy/)，说明见 [deploy/DEPLOYMENT.md](deploy/DEPLOYMENT.md) |
 | 训练过程、每一轮改了什么、为什么、结果 | [docs/TRAINING_LOG.md](docs/TRAINING_LOG.md) |
 
@@ -92,6 +93,13 @@ GPUS=0,1 ./scripts/train_teacher.sh v8u      # 例: 只重跑最后的精修阶�
 每个阶段开了哪些开关、为什么开，见 [docs/TRAINING_LOG.md](docs/TRAINING_LOG.md)。
 
 > 训练开关都是**环境变量**（`G1_V8=1`、`G1_SS_P=0.6` 等），不在命令行参数里。脚本已经按原实验写好了，自己改的话注意别漏。
+
+### 分析训练过程
+```bash
+./scripts/download_checkpoints.sh training_logs.tar.gz && tar xzf checkpoints/extra/training_logs.tar.gz -C runs/
+tensorboard --logdir runs/training_logs        # teacher/ 老师各阶段, distill/ 学生蒸馏, rlft/ RL 微调
+```
+`teacher/` 里也有没进最终链的分支（v8j/k/m/o/p/q/t/w、v8x–v9e），对应 TRAINING_LOG 里"没进最终链的尝试"。
 
 ### 5. 导出和部署
 ```bash

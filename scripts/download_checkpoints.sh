@@ -4,6 +4,7 @@
 #                       (有了它们, ./scripts/train_teacher.sh <任意阶段> 都能直接开始)
 #   学生 DAgger 2000/2250/2500 → checkpoints/extra/ (平均后就是 sB)
 #   soup7 (54x96) 的 ONNX → checkpoints/extra/
+#   训练过程原始数据 training_logs.tar.gz (58 MB, TensorBoard 曲线/参数/全部验收结果/终端输出) → checkpoints/extra/
 #   用法: ./scripts/download_checkpoints.sh [只下这些文件名...]
 set -e
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
